@@ -408,6 +408,22 @@ button.by-r{cursor:pointer} button.by-r:hover{background:var(--surface-2)}
 .status{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px}
 .status .led{width:8px;height:8px;border-radius:50%;background:var(--mint-ink);flex:none;box-shadow:0 0 0 3px var(--mint)}
 .status.demo .led{background:#FF9500;box-shadow:0 0 0 3px #FFE9C7}
+/* simpan cepat: penanda kiriman ke Google Sheet yang berjalan di latar */
+.sync-pill{position:fixed;z-index:61;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 8px);max-width:calc(100% - 24px);background:var(--surface);color:var(--ink-2);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow-lg);font-size:12px;font-weight:700;pointer-events:none}
+.sync-pill[hidden]{display:none}
+.sync-pill .sp-h{display:flex;align-items:center;gap:6px;padding:6px 12px;color:inherit;font:inherit;white-space:nowrap}
+.sync-pill .sp-h .i{width:14px;height:14px;flex:none}
+.sync-pill.run .sp-h .i{animation:spSpin 1s linear infinite}
+@keyframes spSpin{to{transform:rotate(360deg)}}
+.sync-pill.ok{color:var(--mint-ink)}
+.sync-pill.err{pointer-events:auto;color:var(--red-ink);border-color:var(--red-mid);border-radius:var(--r)}
+.sync-pill.err .sp-h{cursor:pointer}
+.sync-pill .sp-b{padding:0 12px 10px;white-space:normal;font-weight:600;color:var(--ink-2);max-width:340px}
+.sync-pill .sp-b p{margin:0 0 8px}
+.sync-pill .sp-b div{display:flex;gap:8px;flex-wrap:wrap}
+.sync-pill .sp-b button{padding:6px 10px;border-radius:999px;border:1px solid var(--line);font:inherit;font-weight:800;color:var(--ink);background:var(--surface)}
+.sync-pill .sp-b button[data-sync="ulang"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.sync-pill.run .sp-h .i{animation:none}}
 .skeleton{border-radius:var(--r-lg);background:linear-gradient(90deg,#EFEFF3 0,#F7F7FA 50%,#EFEFF3 100%);background-size:200% 100%;animation:sk 1.2s infinite}
 @keyframes sk{to{background-position:-200% 0}}
 
@@ -2127,6 +2143,7 @@ html[data-tema] .set-tabs button[aria-pressed="true"]{background:var(--accent);c
 <section class="sheet" id="rutSheet" role="dialog" aria-modal="true" aria-label="Transaksi rutin"></section>
 <section class="sheet" id="budSheet" role="dialog" aria-modal="true" aria-label="Anggaran"></section>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sync-pill" id="syncPill" role="status" aria-live="polite" hidden></div>
 <script>
 'use strict';
 /* RicashFlow — satu file untuk dua mode:
@@ -2454,10 +2471,22 @@ const demoStore = {
     try { const s = localStorage.getItem(this.key); if (s) { const p = JSON.parse(s); if (p && Array.isArray(p.jnl) && Array.isArray(p.coa)) { d.jnl = p.jnl; d.coa = p.coa; d.bud = p.bud || d.bud; d.rutin = p.rutin || d.rutin || []; } } } catch (e) {}
     return d;
   },
-  save() { try { localStorage.setItem(this.key, JSON.stringify({ jnl: S.raw.jnl, coa: S.raw.coa, bud: S.raw.bud, rutin: S.raw.rutin || [] })); } catch (e) {} },
+  save() { if (LIVE || SIMULASI) return; try { localStorage.setItem(this.key, JSON.stringify({ jnl: S.raw.jnl, coa: S.raw.coa, bud: S.raw.bud, rutin: S.raw.rutin || [] })); } catch (e) {} },
   reset() { try { localStorage.removeItem(this.key); } catch (e) {} return cloneJ(DEMO); }
 };
+/* Demo saja: ?lambat=3 meniru server yang menjawab dalam 3 detik (dan &gagal=1 meniru server menolak),
+   untuk mencoba simpan cepat tanpa backend. Perubahan dalam mode ini tidak disimpan di browser. */
+const SIMULASI = !LIVE && !!DEMO && /[?&]lambat=\d/.test(location.search);
+function simGas(fn, a) {
+  const det = +((location.search.match(/[?&]lambat=(\d+(?:\.\d+)?)/) || [])[1] || 2), gagal = /[?&]gagal=1/.test(location.search);
+  return new Promise((res, rej) => setTimeout(() => {
+    if (fn === 'getAppData') return res(cloneJ(S.raw));
+    if (gagal) return rej(new Error('Simulasi: server menolak perubahan ini (contoh pesan dari Apps Script).'));
+    const x = a[0] || {}; res({ ids: Array(1 + ((x.ikut || []).length)).fill(''), ms: Math.round(det * 600) });
+  }, det * 1000));
+}
 function gas(fn, ...a) {
+  if (SIMULASI) return simGas(fn, a);
   if (MODE === 'api') return callApi(fn, a);
   return new Promise((res, rej) => { const r = google.script.run.withSuccessHandler(res).withFailureHandler(e => rej(new Error((e && e.message) || String(e)))); if (typeof r[fn] !== 'function') return rej(new Error('Fungsi tidak dikenal: ' + fn)); r[fn](...a); });
 }
@@ -2541,6 +2570,7 @@ const demoOps = {
       if (a.saldo_dikunci != null) me.saldo_dikunci = Number(a.saldo_dikunci) || 0;
       if (a.rek_kunci != null) me.rek_kunci = String(a.rek_kunci);
       if (a.anggota != null) { const k = String(a.anggota).toUpperCase(); if (k && !((S.raw.cfg || {}).anggota || {})[k]) throw new Error('Kode anggota ' + k + ' tidak dikenal.'); me.anggota = k; }
+      if (a.pemilik != null) { const k = String(a.pemilik).toUpperCase(); if (k && !((S.raw.cfg || {}).anggota || {})[k]) throw new Error('Kode pemilik ' + k + ' tidak dikenal.'); me.pemilik = k; }
       if (a.budget != null) demoOps.setBudget(no, a.budget);
       if (a.saldo_awal != null && (me.kelas === 'Aset' || me.kelas === 'Liabilitas')) demoOps.setAwal(no, Number(a.saldo_awal) || 0, me);
     }
@@ -2602,15 +2632,139 @@ const api = {
     if (MODE === 'api') store.set('rcf-cache', { at: Date.now(), data: d });
     return d;
   },
-  async saveJurnal(j) { return LIVE ? gas('saveJurnal', j) : demoOps.saveJurnal(j); },
-  async deleteJurnal(id) { return LIVE ? gas('deleteJurnal', id) : demoOps.deleteJurnal(id); },
-  async saveAkun(a) { return LIVE ? gas('saveAkun', a) : demoOps.saveAkun(a); },
-  async deleteAkun(no) { return LIVE ? gas('deleteAkun', no) : demoOps.deleteAkun(no); },
-  async setBudget(no, amt, rek) { return LIVE ? gas('setBudget', no, amt, rek) : demoOps.setBudget(no, amt, rek); },
-  async deleteBudget(no) { return LIVE ? gas('deleteBudget', no) : demoOps.deleteBudget(no); },
-  async saveRutin(r) { return LIVE ? gas('saveRutin', r) : demoOps.saveRutin(r); },
-  async deleteRutin(id) { return LIVE ? gas('deleteRutin', id) : demoOps.deleteRutin(id); }
+  async saveJurnal(j) { return ubah('saveJurnal', j); },
+  async deleteJurnal(id) { return ubah('deleteJurnal', id); },
+  async saveAkun(a) { return ubah('saveAkun', a); },
+  async deleteAkun(no) { return ubah('deleteAkun', no); },
+  async setBudget(no, amt, rek) { return ubah('setBudget', no, amt, rek); },
+  async deleteBudget(no) { return ubah('deleteBudget', no); },
+  async saveRutin(r) { return ubah('saveRutin', r); },
+  async deleteRutin(id) { return ubah('deleteRutin', id); }
 };
+
+/* ---------- simpan cepat: tampil langsung, dikirim ke Google Sheet di latar ----------
+   Perubahan diterapkan dulu ke data di layar dengan aturan yang sama dengan server (demoOps = salinan aturan Inti.gs),
+   lalu dikirim berurutan lewat antrean. Antrean disimpan di localStorage, jadi perubahan yang belum terkirim saat
+   aplikasi ditutup dikirim lagi saat dibuka. Tiap kiriman membawa `kunci` unik: server mengabaikan kiriman ulang yang
+   sudah pernah disimpan. Butuh library RicashFlow Inti 2026-11-10; dengan library lama aplikasi menunggu server seperti dulu. */
+const ANTRI_KEY = 'rcf-antrian';
+const SYNC = { q: [], busy: false, err: null, offline: false, open: false, gen: 0, last: null, t: 0, seg: 0 };
+const ringkasOk = () => SIMULASI || LIVE && String((S.raw && S.raw.versi) || '') >= '2026-11-10';
+function simpanAntrian() { try { localStorage.setItem(ANTRI_KEY, JSON.stringify(SYNC.q)); } catch (e) {} }
+function bacaAntrian() { try { const q = JSON.parse(localStorage.getItem(ANTRI_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+async function ubah(fn, ...args) {
+  if (!LIVE && !SIMULASI) return demoOps[fn](...args);
+  if (!ringkasOk()) return gas(fn, ...args);          // library lama: tunggu jawaban server seperti dulu
+  const bak = cloneJ(S.raw);
+  let res;
+  try { res = demoOps[fn](...cloneJ(args)); } catch (e) { S.raw = bak; throw e; }   // pesan salah (tidak seimbang, akun induk, …) tampil seketika
+  SYNC.q.push({ fn, args: cloneJ(args), lokal: res.id || res.no || '', kunci: uid() });
+  SYNC.gen++; simpanAntrian(); setTimeout(kirimAntrian, 0);
+  return res;
+}
+function kirimArgs(op) {
+  const a = op.args, w = x => Object.assign({}, x, { ringkas: true, kunci: op.kunci }), v = x => ({ v: x, ringkas: true, kunci: op.kunci });
+  if (/^(saveJurnal|saveAkun|saveRutin)$/.test(op.fn)) return [w(a[0])];
+  if (op.fn === 'setBudget') return [v(a[0]), a[1], a[2]];
+  return [v(a[0])];
+}
+// putus sinyal, server sibuk, kunci dokumen dipegang proses lain: dicoba lagi otomatis. Selain itu (mis. ditolak server): tanya pengguna.
+const sementara = e => e.network || /network|jaringan|koneksi|internet|timeout|timed out|HTTP 0|failed to fetch|lock|status 5\d\d|sibuk|busy/i.test((e && e.message) || '');
+async function kirimAntrian() {
+  if (SYNC.busy || SYNC.err || !SYNC.q.length) return tampilSync();
+  SYNC.busy = true; clearTimeout(SYNC.t); tampilSync();
+  try {
+    while (SYNC.q.length && !SYNC.err) {
+      const q = SYNC.q, op = q[0];
+      // jurnal baru yang berurutan (mis. transaksi + biaya transfer) dikirim dalam satu permintaan
+      let n = 1;
+      if (op.fn === 'saveJurnal' && !op.args[0].id) while (n < q.length && n < 10 && q[n].fn === 'saveJurnal' && !q[n].args[0].id) n++;
+      const args = kirimArgs(op);
+      if (n > 1) args[0].ikut = q.slice(1, n).map(o => o.args[0]);
+      const t0 = Date.now();
+      let res;
+      try { res = await gas(op.fn, ...args) || {}; }
+      catch (e) {
+        if (sementara(e)) { SYNC.offline = true; SYNC.t = setTimeout(kirimAntrian, navigator.onLine === false ? 5000 : 12000); break; }
+        SYNC.err = { msg: (e && e.message) || String(e), fn: op.fn }; break;
+      }
+      SYNC.offline = false;
+      const srv = res.ids || [res.id || res.no || ''], k = Math.max(1, Math.min(n, srv.length));
+      const done = SYNC.q.splice(0, k);
+      // nomor dari server berbeda dengan nomor sementara di layar (mis. ada catatan dari perangkat lain): samakan
+      done.forEach((o, i) => { if (/^(saveJurnal|saveAkun|saveRutin)$/.test(o.fn) && o.lokal && srv[i] && srv[i] !== o.lokal) gantiId(o.lokal, srv[i]); });
+      SYNC.last = { ms: Date.now() - t0, server: res.ms, at: Date.now() };
+      S.syncAt = Date.now();
+      simpanAntrian();
+    }
+  } finally { SYNC.busy = false; }
+  tampilSync();
+  if (!SYNC.q.length && !SYNC.err) segarkanNanti();
+}
+function gantiId(a, b) {
+  const f = x => JSON.parse(JSON.stringify(x).split(JSON.stringify(a)).join(JSON.stringify(b)));
+  SYNC.q.forEach(o => { o.args = f(o.args); if (o.lokal === a) o.lokal = b; });
+  setData(f(S.raw)); if (!$('.sheet.open')) render();
+}
+// setelah antrean kosong dan pengguna diam sebentar: ambil data lengkap dari Sheet di latar untuk memastikan layar = Sheet
+function segarkanNanti() {
+  clearTimeout(SYNC.seg); const g = SYNC.gen;
+  SYNC.seg = setTimeout(async () => {
+    if (SYNC.q.length || SYNC.busy || g !== SYNC.gen) return;
+    if ($('.sheet.open')) return segarkanNanti();
+    let d; try { d = await gas('getAppData'); } catch (e) { return; }
+    if (SYNC.q.length || SYNC.busy || g !== SYNC.gen) return;
+    if (MODE === 'api') store.set('rcf-cache', { at: Date.now(), data: d });
+    const sig = r => JSON.stringify([r.coa, r.bud, r.jnl, r.rutin || []]);
+    if (sig(d) === sig(S.raw)) { S.raw.cfg = d.cfg; return; }
+    setData(d); if (!$('.sheet.open')) { renderShell(); render(); }
+  }, 6000);
+}
+/** Data dari server + perubahan yang masih di antrean (diterapkan ulang di layar), lalu lanjut kirim. */
+function pasangData(d) {
+  setData(d);
+  if (!LIVE || !SYNC.q.length) return;
+  SYNC.q.forEach(op => { try { const r = demoOps[op.fn](...cloneJ(op.args)); if (r && (r.id || r.no)) op.lokal = r.id || r.no; } catch (e) {} });
+  setData(S.raw); simpanAntrian(); kirimAntrian();
+}
+function batalAntrian() {
+  const n = SYNC.q.length;
+  SYNC.q = []; SYNC.err = null; SYNC.open = false; SYNC.gen++; simpanAntrian(); tampilSync();
+  toast(n + ' perubahan dibatalkan. Memuat data dari Google Sheet…'); load();
+}
+const dtk = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' dtk';
+function tampilSync() {
+  const el = $('#syncPill'); if (!el) return;
+  const n = SYNC.q.length; clearTimeout(tampilSync.t);
+  if (SYNC.err) {
+    el.className = 'sync-pill err'; el.hidden = false;
+    el.innerHTML = `<button type="button" class="sp-h" data-sync="buka" aria-expanded="${SYNC.open}">${ic('triangle-alert')}<span>Belum tersimpan di Sheet · ${n} perubahan</span></button>${SYNC.open ? `<div class="sp-b"><p>${esc(SYNC.err.msg)}</p><div><button type="button" data-sync="ulang">Coba lagi</button><button type="button" data-sync="buang">Batalkan perubahan</button></div></div>` : ''}`;
+    return;
+  }
+  if (n) {
+    el.className = 'sync-pill' + (SYNC.offline ? '' : ' run'); el.hidden = false;
+    el.innerHTML = `<span class="sp-h">${ic(SYNC.offline ? 'clock' : 'refresh-cw')}<span>${SYNC.offline ? 'Menunggu sinyal, dicoba lagi' : 'Menyimpan ke Sheet'}${n > 1 ? ' · ' + n : ''}</span></span>`;
+    return;
+  }
+  if (SYNC.last && Date.now() - SYNC.last.at < 2500) {
+    el.className = 'sync-pill ok'; el.hidden = false;
+    el.innerHTML = `<span class="sp-h">${ic('check')}<span>Tersimpan di Sheet · ${dtk(SYNC.last.ms)}</span></span>`;
+    tampilSync.t = setTimeout(() => { el.hidden = true; }, 2200);
+    return;
+  }
+  el.hidden = true;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-sync]'); if (!b) return;
+  e.stopImmediatePropagation();
+  const k = b.dataset.sync;
+  if (k === 'buka') { SYNC.open = !SYNC.open; tampilSync(); }
+  else if (k === 'ulang') { SYNC.err = null; SYNC.open = false; kirimAntrian(); }
+  else if (k === 'buang') batalAntrian();
+});
+window.addEventListener('online', () => { if (SYNC.q.length && !SYNC.busy && !SYNC.err) kirimAntrian(); });
+window.addEventListener('beforeunload', e => { if (LIVE && SYNC.q.length) { simpanAntrian(); e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- shell ---------- */
 const NAV = [
@@ -2627,15 +2781,16 @@ function renderShell() {
 function statusHTML() {
   if (MODE === 'api') {
     const at = S.syncAt ? new Date(S.syncAt) : null;
-    return `<div class="status ${S.offline ? 'demo' : ''}"><span class="led"></span><span style="flex:1">${S.offline ? 'Offline · data terakhir' : 'Tersambung'}${at ? ` <span class="faint">${pad2(at.getHours())}.${pad2(at.getMinutes())}</span>` : ''}</span><button class="link" data-act="reload" aria-label="Muat ulang data">${ic('refresh-cw')}</button></div>
+    return `<div class="status ${S.offline ? 'demo' : ''}"><span class="led"></span><span style="flex:1">${S.offline ? 'Offline · data terakhir' : 'Tersambung'}${SYNC.last && SYNC.last.server != null ? ` <span class="faint">· simpan terakhir ${dtk(SYNC.last.ms)}</span>` : ''}${at ? ` <span class="faint">${pad2(at.getHours())}.${pad2(at.getMinutes())}</span>` : ''}</span><button class="link" data-act="reload" aria-label="Muat ulang data">${ic('refresh-cw')}</button></div>
       ${installBtn()}
       ${S.data && S.data.sheetUrl ? `<a class="link" style="padding:8px 4px" href="${esc(S.data.sheetUrl)}" target="_blank" rel="noopener">Buka Google Sheet ${ic('external-link')}</a>` : ''}
       <button class="link" style="padding:4px;color:var(--ink-3)" data-act="disconnect">${ic('x')} Putuskan sambungan</button>`;
   }
-  if (LIVE) return `<div class="status"><span class="led"></span><span style="flex:1">Tersambung</span><button class="link" data-act="reload" aria-label="Muat ulang data">${ic('refresh-cw')}</button></div>
+  if (LIVE) return `<div class="status"><span class="led"></span><span style="flex:1">Tersambung${SYNC.last && SYNC.last.server != null ? ` <span class="faint">· simpan terakhir ${dtk(SYNC.last.ms)}</span>` : ''}</span><button class="link" data-act="reload" aria-label="Muat ulang data">${ic('refresh-cw')}</button></div>
     ${S.data.sheetUrl ? `<a class="link" style="padding:8px 4px" href="${esc(S.data.sheetUrl)}" target="_blank" rel="noopener">Buka Google Sheet ${ic('external-link')}</a>` : ''}`;
   return `<div class="status demo"><span class="led"></span><span style="flex:1">Mode pratinjau. Data dari db_ricashflowjournal; perubahan hanya tersimpan di browser ini.</span></div>
-    <button class="link" style="padding:8px 4px" data-act="reset-demo">${ic('refresh-cw')} Kembalikan data awal</button>`;
+    <button class="link" style="padding:8px 4px" data-act="reset-demo">${ic('refresh-cw')} Kembalikan data awal</button>
+    ${SIMULASI ? `<a class="link" style="padding:4px" href="?">${ic('x')} Matikan simulasi server lambat</a>` : DEMO ? `<a class="link" style="padding:4px" href="?lambat=3">${ic('clock')} Coba simpan dengan server lambat (3 dtk)</a>` : ''}`;
 }
 let installEvt = null;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -4997,7 +5152,13 @@ async function load() {
     if (!S.data && c && c.data) { setData(c.data); S.syncAt = c.at; S.loading = false; renderShell(); render(); }
   }
   S.loading = !S.data; S.err = ''; render();
-  try { setData(await api.load()); S.loading = false; S.offline = false; S.syncAt = Date.now(); }
+  if (!load.awal) { load.awal = 1; if (LIVE) SYNC.q = bacaAntrian(); }     // perubahan yang belum terkirim saat aplikasi ditutup
+  try {
+    const d = await api.load();
+    if (SYNC.busy) { S.loading = false; segarkanNanti(); }               // kiriman sedang berjalan: data lengkap diambil lagi setelah selesai
+    else pasangData(d);
+    S.loading = false; S.offline = false; S.syncAt = Date.now();
+  }
   catch (e) {
     S.loading = false;
     if (MODE === 'api' && S.data) { S.offline = true; toast('Belum bisa memperbarui: ' + e.message); }
