@@ -2352,6 +2352,8 @@ const ICON_NO = { '41101': 'wallet', '41102': 'award', '41103': 'gift', '41104':
   '51201': 'hand-heart', '51202': 'gift', '51301': 'receipt', '51302': 'file-text', '51401': 'heart-handshake', '51402': 'shield-plus', '51403': 'scissors', '51404': 'calendar-x', '51405': 'credit-card',
   '52201': 'wrench', '52202': 'paint-roller', '52203': 'hammer', '52301': 'package', '52302': 'trending-down', '52303': 'briefcase', '52304': 'tag', '53201': 'banknote', '53202': 'car-front', '53203': 'credit-card', '53204': 'file-text' };
 const ikonBawaan = no => ICON_NO[no] || accIconNo(no);
+/* akun yang pernah pindah grup: ikon otomatisnya tetap seperti semula */
+const ikonOtomatis = c => ICON_NO[c.no] || ICON_NO[lamaOf(c).find(x => ICON_NO[x])] || accIconNo(c.no);
 Object.assign(ICONS, {
   'zap': '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
   'droplet': '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
@@ -2379,6 +2381,16 @@ const IKON_PILIH = [
 const namaIkon = k => { const g = IKON_PILIH.find(x => x[1][k]); return g ? g[1][k] : 'Ikon'; };
 /* library sebelum 2026-12-26 belum mengirim kolom ikon: pilihan disembunyikan supaya tidak seolah-olah tersimpan */
 const bisaIkon = () => MODE === 'demo' || S.raw.coa.some(c => 'ikon' in c);
+/* pindah grup dan simpan sebagian (hanya isian yang berubah) butuh library 2026-12-27c */
+const bisaPindah = () => MODE === 'demo' || String((S.raw && S.raw.versi) || '') >= '2026-12-27c';
+/* nomor akun memuat grupnya, jadi akun yang pindah grup berganti nomor; nomor lamanya dicatat di `lama` (kolom no_lama db_coa).
+   petaLama = { nomor lama: nomor sekarang }, sama dengan petaNomor_ di Inti.gs */
+const lamaOf = c => String(c.lama || '').match(/\d{5}/g) || [];
+function petaLama(coa) {
+  const p = {}; coa.forEach(c => lamaOf(c).forEach(x => { if (!p[x]) p[x] = String(c.no); }));
+  coa.forEach(c => { delete p[c.no]; }); return p;
+}
+const noKini = no => petaLama(S.raw.coa)[no] || String(no);
 
 /* ---------- state ---------- */
 const S = { data: null, raw: null, view: 'home', year: null, month: null, hf: 'all', hq: '', cm: 'cum', dg: 'akun', rk: 'out', rg: 'akun', sort: 'new', ak: null, akBack: 'hist', kq: '', acc: null, af: 'all', aq: '', ap: 'all', rq: '', rf: 'all', rep: 'ringkas', stab: '1', loading: true, err: '' };
@@ -2457,7 +2469,7 @@ function derive(raw) {
   const budget = {};
   Object.keys(budMap).forEach(no => { if (A[no] && budTot(budMap[no])) budget[A[no].nama] = budMap[no]; });
   Object.keys(ICON_AKUN).forEach(k => delete ICON_AKUN[k]);
-  raw.coa.forEach(c => { if (c.level === 4) ICON_AKUN[c.nama] = ICONS[c.ikon] ? c.ikon : ikonBawaan(c.no); });   // kolom ikon di db_coa, kosong = otomatis
+  raw.coa.forEach(c => { if (c.level === 4) ICON_AKUN[c.nama] = ICONS[c.ikon] ? c.ikon : ikonOtomatis(c); });   // kolom ikon di db_coa, kosong = otomatis
   return { raw, A, byName, budMap, budRek, byJ, jorder, openId, awal, data: { trx, rek, coa, budget, cfg: raw.cfg || {}, sheetUrl: raw.sheetUrl } };
 }
 function setData(raw) {
@@ -2572,7 +2584,7 @@ function proyeksi(m) {
 /* server masih versi lama: Ricky diberi langkahnya, anggota lain diminta menghubungi Ricky */
 const belumAktif = () => 'Fitur ini belum aktif di server. ' + ((cfg().entitas || 'R') === 'R' ? 'Pasang versi terbaru di Apps Script.' : 'Minta Ricky memasang versi terbaru.');
 const pesanGagal = (e, lain = 'Gagal menyimpan.') => { const m = (e && e.message) || (e ? String(e) : ''); return /Fungsi tidak dikenal|is not a function|Script function not found/i.test(m) ? belumAktif() : m || lain; };
-const akByNo = no => (IDX.A[no] || {}).nama || '';
+const akByNo = no => (IDX.A[no] || IDX.A[noKini(no)] || {}).nama || '';
 /* Sisa uang harian = 1 − realisasi/budget akun Uang Harian (51101) */
 function uangHarian(m) {
   const nm = akByNo('51101'), b = budgetOf(nm, m); if (!b) return null;
@@ -2656,7 +2668,7 @@ const demoOps = {
   saveJurnal(j) {
     const R = S.raw, A = {}; R.coa.forEach(c => { A[c.no] = c; });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(j.tanggal || '')) throw new Error('Tanggal jurnal tidak valid.');
-    const lines = (j.lines || []).filter(l => l && l.no && Number(l.amt) > 0);
+    const lines = (j.lines || []).filter(l => l && l.no && Number(l.amt) > 0).map(l => ({ ...l, no: noKini(l.no) }));
     if (lines.length < 2) throw new Error('Jurnal minimal terdiri dari 2 baris.');
     let dr = 0, kr = 0;
     lines.forEach(l => { const a = A[String(l.no)]; if (!a) throw new Error('Akun ' + l.no + ' tidak ada.'); if (a.tipe !== 'Detail') throw new Error('Akun ' + l.no + ' adalah akun induk.'); if (l.dk === 'd') dr += Math.round(l.amt * 100); else kr += Math.round(l.amt * 100); });
@@ -2694,33 +2706,67 @@ const demoOps = {
     const R = S.raw; if (id === IDX.openId) throw new Error('Jurnal saldo awal tidak dapat dihapus. Ubah saldo awal lewat Pengaturan → akun.');
     R.jnl = R.jnl.filter(x => x.j !== id); demoStore.save(); return { data: R };
   },
+  // nomor berikutnya di bawah parent; nomor lama akun yang sudah pindah tidak dipakai ulang (sama dengan nextNo_)
+  nomor(parent) {
+    const coa = S.raw.coa, len = parent.level === 3 ? 5 : parent.level + 1;
+    const kids = coa.filter(c => c.level === parent.level + 1 && c.no.startsWith(parent.no) && c.no.length === len).map(c => c.no);
+    if (parent.level === 3) coa.forEach(c => kids.push(...lamaOf(c).filter(x => x.startsWith(parent.no))));
+    const no = kids.length ? String(Math.max(...kids.map(x => parseInt(x, 10))) + 1) : (parent.level === 3 ? parent.no + '01' : parent.no + '1');
+    if (no.length !== len || !no.startsWith(parent.no)) throw new Error('Nomor akun di grup ' + parent.no + ' sudah penuh.');
+    return no;
+  },
+  // sisipkan setelah akun terakhir di bawah induk agar urutan tetap rapi
+  sisip(me, parent) {
+    const coa = S.raw.coa; let idx = coa.indexOf(parent); for (let i = idx + 1; i < coa.length && coa[i].level > parent.level; i++) idx = i;
+    coa.splice(idx + 1, 0, me);
+  },
+  // nomor yang akan didapat akun bila dipindah ke grup ke (kembali ke grup semula = nomor semula)
+  nomorPindah(me, ke) {
+    const parent = S.raw.coa.find(c => c.no === ke && c.level === 3); if (!parent) throw new Error('Grup ' + ke + ' tidak ditemukan.');
+    return lamaOf(me).filter(x => x.startsWith(ke) && !S.raw.coa.some(c => c.no === x)).pop() || demoOps.nomor(parent);
+  },
+  // sama dengan pindahGrup_ + gantiNomor_
+  pindah(me, ke) {
+    const R = S.raw, lama = me.no, parent = R.coa.find(c => c.no === ke && c.level === 3);
+    if (!parent) throw new Error('Grup ' + ke + ' tidak ditemukan.');
+    if (lama[0] === '3') throw new Error('Akun ekuitas tidak dapat dipindah grup.');
+    if (lama[0] !== ke[0]) throw new Error('Akun hanya bisa dipindah ke grup dengan jenis yang sama.');
+    const cc = lama.startsWith('11') && !ke.startsWith('11') && R.coa.find(c => String(c.rek_kunci || '') === lama);
+    if (cc) throw new Error('Rekening ini dipakai sebagai kunci saldo ' + cc.nama + '. Ganti dulu rekening kuncinya, baru pindahkan grupnya.');
+    const baru = demoOps.nomorPindah(me, ke), g = no => String(no) === lama ? baru : no;
+    R.coa.splice(R.coa.indexOf(me), 1); demoOps.sisip(me, parent);
+    Object.assign(me, { no: baru, lama: lamaOf(me).filter(x => x !== baru).concat(lama).join(' '), laporan: parent.laporan, kelas: parent.kelas, normal: parent.normal });
+    R.coa.forEach(c => { c.rek_kunci = g(c.rek_kunci); });
+    R.jnl.forEach(l => { l.no = g(l.no); });
+    R.bud.forEach(b => { b.no = g(b.no); b.rek = g(b.rek); });
+    (R.rutin || []).forEach(r => { r.rek = g(r.rek); r.akun = g(r.akun); (r.lines || []).forEach(l => { l.no = g(l.no); }); });
+    return baru;
+  },
+  // saat mengubah, isian yang tidak dikirim tidak disentuh (sama dengan saveAkun_)
   saveAkun(a) {
-    const R = S.raw, nama = String(a.nama || '').trim(); if (!nama) throw new Error('Isi nama akun.');
-    let me, no = a.no ? String(a.no) : '';
+    const R = S.raw; let me, no = a.no ? noKini(a.no) : '';
+    const tetap = no && a.nama === undefined && R.coa.find(c => c.no === no), nama = tetap ? tetap.nama : String(a.nama || '').trim(); if (!nama) throw new Error('Isi nama akun.');
     const dupe = R.coa.find(c => c.level === 4 && c.no !== no && c.nama.toLowerCase() === nama.toLowerCase());
-    if (no) { me = R.coa.find(c => c.no === no); if (!me) throw new Error('Akun tidak ditemukan.'); if (me.level === 4 && dupe) throw new Error('Sudah ada akun dengan nama itu (' + dupe.no + ').'); }
+    if (no) { me = R.coa.find(c => c.no === no); if (!me) throw new Error('Akun tidak ditemukan.'); if (me.level === 4 && dupe && !tetap) throw new Error('Sudah ada akun dengan nama itu (' + dupe.no + ').');
+      if (me.level === 4 && a.parent && String(a.parent) !== no.slice(0, 3)) no = demoOps.pindah(me, String(a.parent)); }
     else {
       const parent = R.coa.find(c => c.no === String(a.parent));
       if (!parent || parent.level > 3) throw new Error('Pilih grup induk untuk akun baru.');
       if (parent.level === 3 && dupe) throw new Error('Sudah ada akun dengan nama itu (' + dupe.no + ').');
-      const len = parent.level === 3 ? 5 : parent.level + 1;
-      const kids = R.coa.filter(c => c.level === parent.level + 1 && c.no.startsWith(parent.no) && c.no.length === len);
-      no = kids.length ? String(Math.max(...kids.map(c => parseInt(c.no, 10))) + 1) : (parent.level === 3 ? parent.no + '01' : parent.no + '1');
-      if (no.length !== len || !no.startsWith(parent.no)) throw new Error('Nomor akun di grup ' + parent.no + ' sudah penuh.');
+      no = demoOps.nomor(parent);
       me = { no, nama, level: parent.level + 1, tipe: parent.level === 3 ? 'Detail' : 'Header', laporan: parent.laporan, kelas: parent.kelas, normal: parent.normal, norek: '', lembaga: '', atas: '', tglbuka: '', catatan: '', dompet: '', aktif: 'Ya', saldo_min: 0, saldo_dikunci: 0, anggota: '' };
-      // sisipkan setelah akun terakhir di bawah induk agar urutan tetap rapi
-      let idx = R.coa.indexOf(parent); for (let i = idx + 1; i < R.coa.length && R.coa[i].level > parent.level; i++) idx = i;
-      R.coa.splice(idx + 1, 0, me);
+      demoOps.sisip(me, parent);
       if (me.level === 4 && me.laporan === 'Laba Rugi') R.bud.push({ no, bln: Array(12).fill(0) });
     }
-    me.nama = nama; me.catatan = a.catatan || '';
+    me.nama = nama; if (a.catatan != null) me.catatan = a.catatan;
     if (me.level === 4) {
       if (a.ikon != null) { const k = String(a.ikon).trim(); if (!/^[a-z0-9-]{0,40}$/.test(k)) throw new Error('Nama ikon tidak dikenal.'); me.ikon = k; }
-      Object.assign(me, { norek: a.norek || '', lembaga: a.lembaga || '', atas: a.atas || '', tglbuka: a.tglbuka || '', aktif: a.aktif === 'Tidak' ? 'Tidak' : 'Ya' });
+      ['norek', 'lembaga', 'atas', 'tglbuka'].forEach(k => { if (a[k] != null) me[k] = a[k]; });
+      if (a.aktif) me.aktif = a.aktif === 'Tidak' ? 'Tidak' : 'Ya';
       if (a.dompet != null) me.dompet = a.dompet === 'Ya' ? 'Ya' : 'Tidak';
       if (a.saldo_min != null) me.saldo_min = Number(a.saldo_min) || 0;
       if (a.saldo_dikunci != null) me.saldo_dikunci = Number(a.saldo_dikunci) || 0;
-      if (a.rek_kunci != null) me.rek_kunci = String(a.rek_kunci);
+      if (a.rek_kunci != null) me.rek_kunci = noKini(a.rek_kunci);
       if (a.anggota != null) { const k = String(a.anggota).toUpperCase(); if (k && !((S.raw.cfg || {}).anggota || {})[k]) throw new Error('Kode anggota ' + k + ' tidak dikenal.'); me.anggota = k; }
       if (a.pemilik != null) { const k = String(a.pemilik).toUpperCase(); if (k && !((S.raw.cfg || {}).anggota || {})[k]) throw new Error('Kode pemilik ' + k + ' tidak dikenal.'); me.pemilik = k; }
       if (a.budget != null) demoOps.setBudget(no, a.budget);
@@ -2738,7 +2784,7 @@ const demoOps = {
     const eq = R.jnl.find(l => l.j === oid && l.no === '31101'); if (eq) { eq.amt = Math.abs(d - k); eq.dk = d - k >= 0 ? 'k' : 'd'; }
   },
   deleteAkun(no) {
-    const R = S.raw; no = String(no);
+    const R = S.raw; no = noKini(no);
     if (no === '31101') throw new Error('Akun ekuitas awal dipakai rumus saldo awal dan tidak dapat dihapus.');
     const me = R.coa.find(c => c.no === no); if (!me) throw new Error('Akun tidak ditemukan.');
     if (me.level === 1) throw new Error('Akun Level 1 tidak dapat dihapus.');
@@ -2750,26 +2796,27 @@ const demoOps = {
     demoStore.save(); return { data: R };
   },
   setBudget(no, amt, rek) {
+    no = noKini(no); if (rek) rek = noKini(rek);
     const R = S.raw, bln = Array.isArray(amt) ? amt.map(v => Number(v) || 0) : Array(12).fill(Number(amt) || 0), b = R.bud.find(x => x.no === String(no));
     if (rek) { const a = R.coa.find(c => c.no === String(rek)); if (!a || a.tipe !== 'Detail' || !/^[12]/.test(String(rek))) throw new Error('Rekening ' + rek + ' tidak valid.'); }
     R.bud = R.bud.filter(x => x === b || x.no !== String(no));
     if (b) { b.bln = bln; delete b.budget; if (rek != null) b.rek = String(rek); } else R.bud.push({ no: String(no), bln, rek: String(rek || '') }); demoStore.save(); return { data: R };
   },
-  deleteBudget(no) { const R = S.raw; R.bud = R.bud.filter(x => x.no !== String(no)); demoStore.save(); return { data: R }; },
+  deleteBudget(no) { const R = S.raw; no = noKini(no); R.bud = R.bud.filter(x => x.no !== no); demoStore.save(); return { data: R }; },
   saveRutin(r) {
     const R = S.raw, A = {}; R.coa.forEach(c => { A[c.no] = c; }); R.rutin = R.rutin || [];
     const nama = String(r.nama || '').trim(); if (!nama) throw new Error('Isi nama transaksi rutin.');
     const det = (no, k) => { const a = A[String(no)]; if (!a) throw new Error('Akun ' + no + ' tidak ada.'); if (a.tipe !== 'Detail') throw new Error('Akun ' + no + ' adalah akun induk.'); if (k && !k.includes(String(no).charAt(0))) throw new Error('Akun ' + no + ' ' + a.nama + ' tidak cocok untuk ' + r.jenis + '.'); return a; };
     const me = { id: String(r.id || ''), nama, jenis: r.jenis, amt: 0, rek: '', akun: '', lines: [], catatan: String(r.catatan || '').trim(), tgl: Math.max(0, Math.min(31, parseInt(r.tgl, 10) || 0)) };
     if (r.jenis === 'jurnal') {
-      me.lines = (r.lines || []).map(l => ({ no: String(l.no), dk: l.dk === 'k' ? 'k' : 'd', amt: Math.abs(Number(l.amt) || 0) }));
+      me.lines = (r.lines || []).map(l => ({ no: noKini(l.no), dk: l.dk === 'k' ? 'k' : 'd', amt: Math.abs(Number(l.amt) || 0) }));
       if (me.lines.length < 2) throw new Error('Jurnal minimal 2 baris.'); me.lines.forEach(l => det(l.no));
       const isi = me.lines.filter(l => l.amt > 0).length, d = me.lines.reduce((x, l) => x + (l.dk === 'd' ? 1 : -1) * Math.round(l.amt * 100), 0);
       if (isi && isi < me.lines.length) throw new Error('Isi nominal semua baris, atau kosongkan semuanya.');
       if (isi && d !== 0) throw new Error('Jurnal tidak seimbang: debit ≠ kredit.');
     } else if (r.jenis === 'pengeluaran' || r.jenis === 'penerimaan') {
-      det(r.rek, '12'); det(r.akun, r.jenis === 'pengeluaran' ? '5' : '4');
-      Object.assign(me, { rek: String(r.rek), akun: String(r.akun), amt: Math.abs(Number(r.amt) || 0) });
+      det(noKini(r.rek), '12'); det(noKini(r.akun), r.jenis === 'pengeluaran' ? '5' : '4');
+      Object.assign(me, { rek: noKini(r.rek), akun: noKini(r.akun), amt: Math.abs(Number(r.amt) || 0) });
     } else throw new Error('Jenis transaksi rutin tidak dikenal.');
     if (me.id) { const i = R.rutin.findIndex(x => x.id === me.id); if (i < 0) throw new Error('Transaksi rutin ' + me.id + ' tidak ditemukan.'); R.rutin[i] = me; }
     else { const mx = R.rutin.reduce((m, x) => Math.max(m, parseInt(String(x.id).replace(/\D/g, ''), 10) || 0), 0); me.id = 'TR-' + String(mx + 1).padStart(4, '0'); R.rutin.push(me); }
@@ -2884,7 +2931,7 @@ const namaKiriman = op => {
   const a = op.args[0], x = a && typeof a === 'object' ? a : {};
   if (op.fn === 'saveJurnal') return `${x.id ? 'Ubah transaksi' : 'Transaksi'} ${dShort(x.tanggal)}, ${rp((x.lines || []).reduce((t, l) => t + (l.dk === 'd' ? Number(l.amt) || 0 : 0), 0))}`;
   if (op.fn === 'deleteJurnal') return `Hapus transaksi ${a}`;
-  if (op.fn === 'saveAkun') return `Akun ${x.nama || ''}`;
+  if (op.fn === 'saveAkun') return `Akun ${x.nama || akByNo(x.no)}`;
   if (op.fn === 'deleteAkun') return `Hapus akun ${akByNo(a) || a}`;
   if (op.fn === 'setBudget') return `Anggaran ${akByNo(a) || a}`;
   if (op.fn === 'deleteBudget') return `Hapus anggaran ${akByNo(a) || a}`;
@@ -4589,7 +4636,7 @@ async function saveForm() {
     total = t.d; label = 'Jurnal';
     if (F.mode === 'new' && transferLike()) {
       const fee = (FEES[F.fee] || FEES.gratis)[1], src = lines.filter(l => l.dk === 'k').sort((a, b) => b.amt - a.amt)[0];
-      if (fee && src) feeJ = { tanggal: F.d, lines: [{ no: adminNo, dk: 'd', amt: fee, memo: 'trf' }, { no: src.no, dk: 'k', amt: fee, memo: 'trf' }] };
+      if (fee && src) feeJ = { tanggal: F.d, lines: [{ no: noKini(adminNo), dk: 'd', amt: fee, memo: 'trf' }, { no: src.no, dk: 'k', amt: fee, memo: 'trf' }] };
     }
   } else {
     const amt = evalExpr(F.amt);
@@ -4662,7 +4709,7 @@ function isiForm() {
   const sh = $('.sheet.open'), id = sh ? sh.id : '', tanpa = (o, ...k) => { const x = { ...o }; k.forEach(n => delete x[n]); return x; };
   const v = id === 'formSheet' && F ? [F.amt, F.rek, F.akun, F.d, F.note, F.fee, F.lines.map(l => [l.dk, l.no, l.amt])]
     : id === 'budSheet' && BF ? [BF.amts, BF.all, BF.rek]
-    : id === 'setSheet' && SF ? tanpa(SF, 'err', 'confirmDel', 'cls', 'parent', 'clsOpts', 'orig', 'ikBuka')
+    : id === 'setSheet' && SF ? tanpa(SF, 'err', 'confirmDel', 'cls', 'clsOpts', 'orig', 'asal', 'ikBuka', ...(SF.mode === 'edit' ? [] : ['parent']))
     : id === 'rutSheet' && RF ? tanpa(RF, 'err', 'confirmDel') : null;
   return JSON.stringify(v);
 }
@@ -4914,7 +4961,7 @@ function viewSettings() {
       <div class="faint" style="font-size:12.5px;font-weight:600;margin:-4px 0 6px">Dana tersedia = saldo − saldo minimal − saldo dikunci, untuk rekening yang ditandai dompet. Ketuk akun untuk mengubah.</div>
       ${dom.length ? dom.map(a => `<button class="set-row" data-setedit="${a.ano}"><span class="mid"><span class="t1">${esc(a.nama)}</span><span class="t2 num bungkus"><i>Saldo ${rp(a.saldo)}</i>${a.saldoMin ? ` · <i>minimal ${rp(a.saldoMin)}</i>` : ""}${lockOf(a) ? ` · <i>dikunci ${rp(lockOf(a))}</i>` : ""}</span></span><span class="amt num"${usable(a) < 0 ? ' style="color:var(--warn)"' : ''}>${rp(usable(a))}</span></button>`).join('') : '<div class="faint" style="font-size:13px;padding:8px 2px">Belum ada dompet. Buka salah satu akun aset atau utang lalu pilih Dompet: Ya.</div>'}</section>` : ''}
     <div class="set-grid" style="grid-template-columns:minmax(0,1fr)">${blocks || emptyState('Belum ada akun di kelompok ini.', 'file-text')}</div>
-    <div class="faint" style="font-size:12.5px;font-weight:600;margin:14px 4px 0">${esc(l1 ? l1.nama : '')}. Akun yang sudah dipakai jurnal tidak dapat dihapus; nonaktifkan agar tidak muncul di formulir.${masterNote()}</div>
+    <div class="faint" style="font-size:12.5px;font-weight:600;margin:14px 4px 0">${esc(l1 ? l1.nama : '')}. ${cls !== '3' && bisaPindah() ? 'Ketuk akun untuk mengubah rinciannya atau memindahkannya ke grup lain. ' : ''}Akun yang sudah dipakai jurnal tidak dapat dihapus; nonaktifkan agar tidak muncul di formulir.${masterNote()}</div>
   </div>`;
 }
 let SF = null;
@@ -4929,7 +4976,8 @@ function openSetForm(arg) {
     const c = A[arg.slice(5)], b = balances()[c.nama];
     Object.assign(SF, { mode: 'edit', no: c.no, level: c.level, cls: c.cls, parent: c.induk, fixed: true, nama: c.nama, ikon: ICONS[c.ikon] ? c.ikon : '', norek: c.norek || '', lembaga: c.lembaga || '', atas: c.atas || '', tglbuka: c.tglbuka || '', catatan: c.catatan || '', aktif: c.on ? 'Ya' : 'Tidak', dompet: c.isDompet ? 'Ya' : 'Tidak',
       saldo_min: numStr(c.saldo_min), saldo_dikunci: numStr(c.saldo_dikunci), rek_kunci: c.rek_kunci || '', anggota: c.anggota || '', pemilik: c.pemilik || '', budget: '', saldo_awal: numStr(c.sign * (IDX.openId ? (IDX.byJ[IDX.openId] || []).reduce((x, l) => x + (l.no === c.no ? (l.dk === 'd' ? l.amt : -l.amt) : 0), 0) : 0)) });
-    SF.orig = { budget: SF.budget, saldo_awal: SF.saldo_awal };
+    SF.orig = { budget: SF.budget, saldo_awal: SF.saldo_awal, parent: c.induk };
+    SF.asal = isiAkun();
   }
   if (SF.mode === 'new') SF.pemilik = cfg().entitas || '';    // rekening baru: milik pemilik buku ini
   if (SF.mode === 'new' && SF.level === 4 && SF.parent === '' && SF.cls) SF.parent = '';
@@ -4938,7 +4986,7 @@ function openSetForm(arg) {
 }
 /* pilihan ikon akun: ikon sekarang + daftar yang dibuka lewat tombolnya */
 function ikonHTML() {
-  const no = SF.no || SF.parent || SF.cls, auto = ikonBawaan(no), k = SF.ikon || auto;
+  const no = SF.no || SF.parent || SF.cls, auto = SF.no ? ikonOtomatis(IDX.A[SF.no]) : ikonBawaan(no), k = SF.ikon || auto;
   const tone = SF.cls === '4' ? 'b-in' : SF.cls === '5' || SF.cls === '2' ? 'b-out' : /^11[12]/.test(no) ? 'b-trf' : 'b-save';
   const btn = (v, i, l) => `<button type="button" data-sikon="${v}" aria-pressed="${SF.ikon === v}" aria-label="${esc(l)}" title="${esc(l)}">${ic(i)}</button>`;
   return `<div class="field-l">Ikon</div>
@@ -4962,6 +5010,10 @@ function renderSetForm() {
   if (!edit && !SF.fixed) {
     body += `<div><div class="field-l">Jenis akun</div><div class="chip-row">${(SF.clsOpts || []).map(c => chip('data-scls', c, { '1': 'Aset / rekening', '2': 'Utang', '4': 'Pendapatan', '5': 'Beban' }[c], SF.cls === c)).join('')}</div></div>
       <div><label class="field-l" for="sGrup">Grup</label>${pilihHTML('sGrup', groups.map(g => [g.no, g.nama, (A[g.induk] || {}).nama]), SF.parent, 'Pilih grup…')}</div>`;
+  } else if (edit && isAkun && SF.cls !== '3' && bisaPindah()) {
+    const pilih = groups.some(g => g.no === SF.orig.parent) ? groups : [A[SF.orig.parent], ...groups];
+    body += `<div><label class="field-l" for="sGrup">Grup <span>nomor ${esc(SF.no)}</span></label>${pilihHTML('sGrup', pilih.map(g => [g.no, g.nama, (A[g.induk] || {}).nama]), SF.parent)}
+      ${SF.parent !== SF.orig.parent ? `<div class="b-foot" id="sPindah" style="margin-top:6px">${infoPindah()}</div>` : ''}</div>`;
   } else if (par) body += `<div class="b-foot" style="margin:-4px 0 0">${edit ? `Nomor ${esc(SF.no)} · ` : ''}Grup: ${esc(par.nama)}${A[par.induk] ? ' · ' + esc(A[par.induk].nama) : ''}</div>`;
   body += `<div><label class="field-l" for="sNama">Nama ${isAkun ? 'akun' : 'grup'}</label><input class="text-field" id="sNama" maxlength="60" placeholder="${isBS ? 'mis. Bank BCA G1234, Dana, ShopeePay' : 'mis. Langganan streaming'}" value="${esc(SF.nama)}" autocomplete="off"></div>`;
   if (isAkun && bisaIkon()) body += `<div id="sIkon">${ikonHTML()}</div>`;
@@ -5004,14 +5056,17 @@ function renderSetForm() {
   if (yLama) $('#setForm', sh).scrollTop = yLama;   // digambar ulang: jangan melompat ke atas
   if (SF.err) { const e = $('#sErr'); e.textContent = SF.err; e.hidden = false; }
 }
-async function saveSetForm() {
-  const err = (m, sel) => { salah('sErr', m, sel); SF.err = m; };
-  const nama = String(SF.nama || '').trim().replace(/\s+/g, ' ');
-  if (!nama) return err(`Isi nama ${SF.level === 4 ? 'akun' : 'grup'}.`, '#sNama');
-  if (SF.mode === 'new' && !SF.parent) return err('Pilih grup untuk akun ini.', '#sGrup');
-  const a = { nama, catatan: SF.catatan };
+/* keterangan di bawah pilihan grup saat akun akan dipindah */
+function infoPindah() {
+  let no = ''; try { no = demoOps.nomorPindah(IDX.A[SF.no], SF.parent); } catch (e) { return esc(e.message); }
+  const lain = Object.entries(cfg().anggota || {}).filter(([k]) => k !== cfg().entitas).map(([, n]) => esc(n));
+  return `Nomor akun berubah dari <b class="num">${esc(SF.no)}</b> menjadi <b class="num">${no}</b>. Transaksi, anggaran, dan transaksi rutin akun ini ikut pindah${lain.length ? `, juga di buku ${lain.join(', ')}` : ''}. Laporan bulan sebelumnya ikut memakai grup baru.`;
+}
+/* isi formulir akun dalam bentuk yang dikirim ke server */
+function isiAkun() {
+  const a = { nama: String(SF.nama || '').trim().replace(/\s+/g, ' '), catatan: SF.catatan };
   if (SF.level === 4 && bisaIkon()) a.ikon = SF.ikon;
-  if (SF.mode === 'edit') a.no = SF.no; else a.parent = SF.parent;
+  if (SF.mode === 'edit') { a.no = SF.no; if (SF.level === 4 && bisaPindah()) a.parent = SF.parent; } else a.parent = SF.parent;
   if (SF.level === 4) {
     Object.assign(a, { norek: SF.norek, lembaga: SF.lembaga, atas: SF.atas, tglbuka: SF.tglbuka, aktif: SF.aktif });
     if (Object.keys((S.raw.cfg || {}).anggota || {}).length > 1) { a.anggota = SF.anggota || ''; if (SF.cls === '1' || SF.cls === '2') a.pemilik = SF.pemilik || ''; }
@@ -5020,8 +5075,20 @@ async function saveSetForm() {
     if (SF.mode === 'new' && SF.budget !== '') a.budget = parseNum(SF.budget);
     if ((SF.cls === '1' || SF.cls === '2') && (SF.mode === 'new' ? SF.saldo_awal !== '' : SF.saldo_awal !== SF.orig.saldo_awal)) a.saldo_awal = parseNum(SF.saldo_awal);
   }
+  return a;
+}
+async function saveSetForm() {
+  const err = (m, sel) => { salah('sErr', m, sel); SF.err = m; };
+  const a = isiAkun(), nama = a.nama, pindah = SF.mode === 'edit' && SF.parent !== SF.orig.parent;
+  if (!nama) return err(`Isi nama ${SF.level === 4 ? 'akun' : 'grup'}.`, '#sNama');
+  if (SF.mode === 'new' && !SF.parent) return err('Pilih grup untuk akun ini.', '#sGrup');
+  // ubah: kirim hanya isian yang berubah, supaya perubahan anggota lain pada akun yang sama tidak tertimpa data lama di layar ini
+  if (SF.mode === 'edit' && bisaPindah()) {
+    Object.keys(a).forEach(k => { if (k !== 'no' && a[k] === SF.asal[k]) delete a[k]; });
+    if (Object.keys(a).length === 1) { closeSheets(); toast('Tidak ada yang berubah'); return; }
+  }
   const btn = $('#sSave'); btn.disabled = true; btn.innerHTML = `${ic('refresh-cw')}Menyimpan…`;
-  try { const res = await api.saveAkun(a); setData(res.data); closeSheets(); render(); toast(SF.mode === 'edit' ? 'Perubahan akun dicatat' : `${nama} ditambahkan`); }
+  try { const res = await api.saveAkun(a); setData(res.data); closeSheets(); render(); toast(pindah ? `${nama} dipindah ke ${(IDX.A[SF.parent] || {}).nama || 'grup baru'}` : SF.mode === 'edit' ? 'Perubahan akun dicatat' : `${nama} ditambahkan`); }
   catch (e) { btn.disabled = false; btn.innerHTML = `${ic('check')}Simpan`; err(pesanGagal(e)); }
 }
 async function deleteSetAkun() {
